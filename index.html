@@ -49,11 +49,6 @@ function addBurst(bx,by) {
     bursts.push({x:bx,y:by,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:Math.random()*2+0.6,life:0,maxLife:Math.random()*50+28,col:`rgb(${col[0]},${col[1]},${col[2]})`});
   }
 }
-// A tap/click creates a visible sparkle burst; a touch also scatters the constellation immediately.
-c.addEventListener('pointerdown',e=>{
-  if(e.pointerType==='touch') scatter();
-  addBurst(e.clientX,e.clientY);
-});
 
 class P {
   constructor(i) {
