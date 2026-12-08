@@ -2,13 +2,15 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ikramo ❤</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300&display=swap" rel="stylesheet">
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
-  html,body { width:100%; height:100%; overflow:hidden; background:#07040f; cursor:none; }
-  canvas { display:block; }
+  html,body { width:100%; height:100%; min-height:100%; overflow:hidden; background:#07040f; cursor:none; }
+  body { position:fixed; inset:0; touch-action:none; -webkit-tap-highlight-color:transparent; }
+  canvas { display:block; width:100vw; height:100vh; width:100dvw; height:100dvh; touch-action:none; }
+  @media (pointer:coarse) { html,body { cursor:auto; } }
 </style>
 </head>
 <body>
@@ -18,217 +20,121 @@ const c = document.getElementById('c');
 const ctx = c.getContext('2d');
 const TAU = Math.PI * 2;
 
-let W, H, cx, cy;
+// Coordinates remain in CSS pixels; a device-pixel-ratio backing store keeps the canvas crisp.
+let W, H, cx, cy, dpr=1;
 function resize() {
-  W = c.width  = window.innerWidth;
-  H = c.height = window.innerHeight;
-  cx = W / 2; cy = H / 2;
+  const rect = c.getBoundingClientRect();
+  W = Math.max(1, rect.width); H = Math.max(1, rect.height);
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  c.width = Math.round(W*dpr); c.height = Math.round(H*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  cx = W/2; cy = H/2;
 }
 resize();
 window.addEventListener('resize', () => { resize(); if(ready) recompute(); });
+window.addEventListener('orientationchange', () => setTimeout(() => { resize(); if(ready) recompute(); }, 150));
 
-// ── CONFIG ──
-const N      = 520;
-const SPRING = 0.044;
-const DAMP   = 0.875;
-const PUSH_R = 95;
-const PUSH_F = 5;
+const N=520, SPRING=0.044, DAMP=0.875;
+const PUSH_R=95, PUSH_F=5;
+const COLS=[[228,170,202],[205,140,174],[200,162,68],[222,195,126],[245,202,228]];
+const mouse={x:-9e4,y:-9e4};
+c.addEventListener('pointermove',e=>{ mouse.x=e.clientX; mouse.y=e.clientY; });
+c.addEventListener('pointerleave',()=>{ mouse.x=-9e4; mouse.y=-9e4; });
 
-const COLS = [
-  [228,170,202],  // rose
-  [205,140,174],  // rose foncé
-  [200,162,68],   // or
-  [222,195,126],  // or clair
-  [245,202,228],  // rose vif
-];
-
-// ── CURSOR ──
-const mouse = { x:-9e4, y:-9e4 };
-c.addEventListener('mousemove', e => { mouse.x=e.clientX; mouse.y=e.clientY; });
-c.addEventListener('mouseleave',() => { mouse.x=-9e4; mouse.y=-9e4; });
-c.addEventListener('touchmove', e => { e.preventDefault(); mouse.x=e.touches[0].clientX; mouse.y=e.touches[0].clientY; }, {passive:false});
-c.addEventListener('touchend', () => { mouse.x=-9e4; mouse.y=-9e4; });
-
-// ── BURSTS (click) ──
-const bursts = [];
-function addBurst(bx, by) {
-  for (let i=0; i<35; i++) {
-    const a = Math.random()*TAU, s = Math.random()*6+2;
-    const col = COLS[Math.floor(Math.random()*COLS.length)];
-    bursts.push({ x:bx, y:by, vx:Math.cos(a)*s, vy:Math.sin(a)*s,
-      r:Math.random()*2+0.6, life:0, maxLife:Math.random()*50+28,
-      col:`rgb(${col[0]},${col[1]},${col[2]})` });
+const bursts=[];
+function addBurst(bx,by) {
+  for(let i=0;i<35;i++) {
+    const a=Math.random()*TAU,s=Math.random()*6+2;
+    const col=COLS[Math.floor(Math.random()*COLS.length)];
+    bursts.push({x:bx,y:by,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:Math.random()*2+0.6,life:0,maxLife:Math.random()*50+28,col:`rgb(${col[0]},${col[1]},${col[2]})`});
   }
 }
-c.addEventListener('click', e => addBurst(e.clientX, e.clientY));
-c.addEventListener('touchstart', e => { if(e.touches.length===1) addBurst(e.touches[0].clientX, e.touches[0].clientY); });
+// A tap/click creates a visible sparkle burst; a touch also scatters the constellation immediately.
+c.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='touch') scatter();
+  addBurst(e.clientX,e.clientY);
+});
 
-// ── PARTICLE ──
 class P {
   constructor(i) {
-    this.x = Math.random()*W; this.y = Math.random()*H;
-    this.vx = 0; this.vy = 0;
-    this.tx = this.x; this.ty = this.y;
-    this.r  = Math.random()*1.7+0.5;
-    this.al = Math.random()*0.4+0.6;
-    const col = COLS[i % COLS.length];
-    this.cs  = `${col[0]},${col[1]},${col[2]}`;
-    this.twP = Math.random()*TAU;
-    this.twS = Math.random()*0.025+0.008;
+    this.x=Math.random()*W; this.y=Math.random()*H; this.vx=0; this.vy=0;
+    this.tx=this.x; this.ty=this.y; this.r=Math.random()*1.7+0.5;
+    this.al=Math.random()*0.4+0.6;
+    const col=COLS[i%COLS.length]; this.cs=`${col[0]},${col[1]},${col[2]}`;
+    this.twP=Math.random()*TAU; this.twS=Math.random()*0.025+0.008;
   }
   update() {
-    this.vx += (this.tx - this.x) * SPRING;
-    this.vy += (this.ty - this.y) * SPRING;
-    const mx = this.x-mouse.x, my = this.y-mouse.y;
-    const md2 = mx*mx+my*my;
-    if (md2 < PUSH_R*PUSH_R && md2>1) {
-      const md = Math.sqrt(md2);
-      const f  = ((PUSH_R-md)/PUSH_R)*PUSH_F;
-      this.vx += mx/md*f; this.vy += my/md*f;
-    }
-    this.vx *= DAMP; this.vy *= DAMP;
-    this.x  += this.vx; this.y  += this.vy;
-    this.twP += this.twS;
+    this.vx+=(this.tx-this.x)*SPRING; this.vy+=(this.ty-this.y)*SPRING;
+    const mx=this.x-mouse.x,my=this.y-mouse.y,md2=mx*mx+my*my;
+    if(md2<PUSH_R*PUSH_R&&md2>1) { const md=Math.sqrt(md2),f=((PUSH_R-md)/PUSH_R)*PUSH_F; this.vx+=mx/md*f; this.vy+=my/md*f; }
+    this.vx*=DAMP; this.vy*=DAMP; this.x+=this.vx; this.y+=this.vy; this.twP+=this.twS;
   }
   draw() {
-    const tw = 0.5+0.5*Math.sin(this.twP);
-    const al = this.al*(0.72+0.28*tw);
-    const r  = this.r*(0.88+0.18*tw);
-    ctx.globalAlpha = al*0.16;
-    ctx.beginPath(); ctx.arc(this.x,this.y,r*4.5,0,TAU);
-    ctx.fillStyle=`rgba(${this.cs},1)`; ctx.fill();
-    ctx.globalAlpha = al;
-    ctx.beginPath(); ctx.arc(this.x,this.y,r,0,TAU);
-    ctx.fillStyle=`rgba(${this.cs},1)`; ctx.fill();
+    const tw=0.5+0.5*Math.sin(this.twP),al=this.al*(0.72+0.28*tw),r=this.r*(0.88+0.18*tw);
+    ctx.globalAlpha=al*0.16; ctx.beginPath(); ctx.arc(this.x,this.y,r*4.5,0,TAU); ctx.fillStyle=`rgba(${this.cs},1)`; ctx.fill();
+    ctx.globalAlpha=al; ctx.beginPath(); ctx.arc(this.x,this.y,r,0,TAU); ctx.fillStyle=`rgba(${this.cs},1)`; ctx.fill();
   }
 }
-const ps = Array.from({length:N},(_,i)=>new P(i));
+const ps=Array.from({length:N},(_,i)=>new P(i));
 
-// ── HEART TARGETS ──
 function heartTargets() {
-  const sc = Math.min(W,H)*0.26, out=[];
+  // Keep the heart inside the viewport on narrow/tall and short/wide devices.
+  const sc=Math.max(1,Math.min(W*0.34,H*0.32,260)),out=[];
   let tries=0;
-  while (out.length<N && tries<N*70) {
+  while(out.length<N&&tries<N*70) {
     tries++;
-    const px=(Math.random()*2.6-1.3), py=(Math.random()*2.6-1.3);
-    if (Math.pow(px*px+py*py-1,3)-px*px*Math.pow(py,3)<=0.09)
-      out.push({ x:cx+px*sc*0.86, y:cy-py*sc*0.86+sc*0.1 });
+    const px=Math.random()*2.6-1.3,py=Math.random()*2.6-1.3;
+    if(Math.pow(px*px+py*py-1,3)-px*px*Math.pow(py,3)<=0.09)
+      out.push({x:cx+px*sc*0.86,y:cy-py*sc*0.86+sc*0.1});
   }
-  while (out.length<N) {
-    const t=Math.random()*TAU, f=Math.random()*0.4;
-    out.push({ x:cx+f*Math.cos(t)*sc, y:cy+f*Math.sin(t)*sc });
-  }
+  while(out.length<N) { const t=Math.random()*TAU,f=Math.random()*0.4; out.push({x:cx+f*Math.cos(t)*sc,y:cy+f*Math.sin(t)*sc}); }
   return out;
 }
-
-// ── NAME TARGETS ──
 function nameTargets() {
-  const oc=document.createElement('canvas');
-  const fw=Math.min(W*0.86,760), fh=fw*0.33;
-  oc.width=fw; oc.height=fh;
-  const ox=oc.getContext('2d');
-  const fs=Math.max(70,fw*0.215);
-  ox.fillStyle='#fff';
+  const oc=document.createElement('canvas'),ox=oc.getContext('2d');
+  const maxWidth=Math.min(W*0.9,760);
+  let fs=Math.min(178,maxWidth*0.22,H*0.22);
   ox.font=`300 ${fs}px 'Cormorant Garamond',serif`;
-  ox.textAlign='center'; ox.textBaseline='middle';
-  ox.fillText('Ikramo', fw/2, fh/2);
-  const data=ox.getImageData(0,0,fw,fh).data;
-  const hits=[];
-  for (let y=0;y<fh;y+=2) for (let x=0;x<fw;x+=2)
-    if (data[(y*fw+x)*4+3]>60) hits.push({x,y});
-  if (hits.length<30) return heartTargets();
-  const ox2=cx-fw/2, oy2=cy-fh/2;
-  const step=Math.max(1,Math.floor(hits.length/N));
-  const sampled=[];
-  for (let i=0;i<hits.length&&sampled.length<N;i+=step)
-    sampled.push({x:hits[i].x+ox2, y:hits[i].y+oy2});
-  while (sampled.length<N) {
-    const p=sampled[Math.floor(Math.random()*sampled.length)];
-    sampled.push({x:p.x+(Math.random()-.5)*5, y:p.y+(Math.random()-.5)*5});
-  }
+  const measured=ox.measureText('Ikramo').width;
+  if(measured>maxWidth) fs*=maxWidth/measured;
+  const textWidth=Math.min(maxWidth,Math.ceil(fs*4.5)),textHeight=Math.ceil(fs*1.45);
+  oc.width=Math.max(1,textWidth); oc.height=Math.max(1,textHeight);
+  ox.font=`300 ${fs}px 'Cormorant Garamond',serif`;
+  ox.fillStyle='#fff'; ox.textAlign='center'; ox.textBaseline='middle';
+  ox.fillText('Ikramo',oc.width/2,oc.height/2);
+  const data=ox.getImageData(0,0,oc.width,oc.height).data,hits=[];
+  for(let y=0;y<oc.height;y+=2) for(let x=0;x<oc.width;x+=2) if(data[(y*oc.width+x)*4+3]>60) hits.push({x,y});
+  if(hits.length<30) return heartTargets();
+  const ox2=cx-oc.width/2,oy2=cy-oc.height/2,step=Math.max(1,Math.floor(hits.length/N)),sampled=[];
+  for(let i=0;i<hits.length&&sampled.length<N;i+=step) sampled.push({x:hits[i].x+ox2,y:hits[i].y+oy2});
+  while(sampled.length<N) { const p=sampled[Math.floor(Math.random()*sampled.length)]; sampled.push({x:p.x+(Math.random()-.5)*5,y:p.y+(Math.random()-.5)*5}); }
   return sampled;
 }
-
-// ── ASSIGN ──
-function assign(tgts) {
-  const sh=[...tgts].sort(()=>Math.random()-.5);
-  ps.forEach((p,i)=>{ p.tx=sh[i].x; p.ty=sh[i].y; });
-}
+function assign(tgts) { const sh=[...tgts].sort(()=>Math.random()-.5); ps.forEach((p,i)=>{p.tx=sh[i].x;p.ty=sh[i].y;}); }
 function scatter() {
-  ps.forEach(p=>{
-    p.tx=Math.random()*W; p.ty=Math.random()*H;
-    const dx=p.x-cx, dy=p.y-cy, d=Math.sqrt(dx*dx+dy*dy)||1;
-    p.vx+=dx/d*2.8; p.vy+=dy/d*2.8;
-  });
+  ps.forEach(p=>{ p.tx=Math.random()*W;p.ty=Math.random()*H; const dx=p.x-cx,dy=p.y-cy,d=Math.sqrt(dx*dx+dy*dy)||1; p.vx+=dx/d*2.8;p.vy+=dy/d*2.8; });
 }
-
-// ── STATE MACHINE ──
-// HEART → SCAT1 → NAME → SCAT2 → HEART ...
-const DUR = { HEART:9000, SCAT:1300, NAME:7000 };
-let state='HEART', stateAt=0, ready=false;
-let htgts, ntgts;
-
+const DUR={HEART:9000,SCAT:1300,NAME:7000};
+let state='HEART',stateAt=0,ready=false,htgts,ntgts;
 function updateState() {
-  if (!ready) return;
+  if(!ready)return;
   const dt=performance.now()-stateAt;
-  if (state==='HEART' && dt>DUR.HEART) { state='SCAT1'; stateAt=performance.now(); scatter(); }
-  else if (state==='SCAT1' && dt>DUR.SCAT) { state='NAME';  stateAt=performance.now(); assign(ntgts); }
-  else if (state==='NAME'  && dt>DUR.NAME)  { state='SCAT2'; stateAt=performance.now(); scatter(); }
-  else if (state==='SCAT2' && dt>DUR.SCAT) { state='HEART'; stateAt=performance.now(); assign(htgts); }
+  if(state==='HEART'&&dt>DUR.HEART){state='SCAT1';stateAt=performance.now();scatter();}
+  else if(state==='SCAT1'&&dt>DUR.SCAT){state='NAME';stateAt=performance.now();assign(ntgts);}
+  else if(state==='NAME'&&dt>DUR.NAME){state='SCAT2';stateAt=performance.now();scatter();}
+  else if(state==='SCAT2'&&dt>DUR.SCAT){state='HEART';stateAt=performance.now();assign(htgts);}
 }
-
-function recompute() {
-  htgts=heartTargets(); ntgts=nameTargets();
-  if(state==='HEART') assign(htgts);
-  if(state==='NAME')  assign(ntgts);
-}
-
-// ── LOOP ──
+function recompute(){htgts=heartTargets();ntgts=nameTargets();if(state==='HEART')assign(htgts);if(state==='NAME')assign(ntgts);}
 function loop() {
   ctx.clearRect(0,0,W,H);
-
-  // Central glow
   const bg=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.min(W,H)*0.52);
-  bg.addColorStop(0,'rgba(85,20,60,0.11)'); bg.addColorStop(1,'rgba(0,0,0,0)');
-  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
-
-  updateState();
-
-  // Particles
-  ps.forEach(p=>{ p.update(); p.draw(); });
-
-  // Bursts
-  for (let i=bursts.length-1;i>=0;i--) {
-    const b=bursts[i];
-    b.x+=b.vx; b.y+=b.vy; b.vx*=0.92; b.vy*=0.92; b.life++;
-    const a=1-b.life/b.maxLife;
-    if (a<=0) { bursts.splice(i,1); continue; }
-    ctx.globalAlpha=a*0.88;
-    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,TAU);
-    ctx.fillStyle=b.col; ctx.fill();
-  }
-
-  // Custom cursor glow
-  if (mouse.x>-100) {
-    const cg=ctx.createRadialGradient(mouse.x,mouse.y,0,mouse.x,mouse.y,22);
-    cg.addColorStop(0,'rgba(228,170,202,0.35)'); cg.addColorStop(1,'rgba(228,170,202,0)');
-    ctx.globalAlpha=1; ctx.fillStyle=cg;
-    ctx.beginPath(); ctx.arc(mouse.x,mouse.y,22,0,TAU); ctx.fill();
-    ctx.globalAlpha=0.7; ctx.fillStyle='rgba(245,202,228,0.9)';
-    ctx.beginPath(); ctx.arc(mouse.x,mouse.y,2.5,0,TAU); ctx.fill();
-  }
-
-  ctx.globalAlpha=1;
-  requestAnimationFrame(loop);
+  bg.addColorStop(0,'rgba(85,20,60,0.11)');bg.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  updateState(); ps.forEach(p=>{p.update();p.draw();});
+  for(let i=bursts.length-1;i>=0;i--){const b=bursts[i];b.x+=b.vx;b.y+=b.vy;b.vx*=0.92;b.vy*=0.92;b.life++;const a=1-b.life/b.maxLife;if(a<=0){bursts.splice(i,1);continue;}ctx.globalAlpha=a*0.88;ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,TAU);ctx.fillStyle=b.col;ctx.fill();}
+  if(mouse.x>-100){const cg=ctx.createRadialGradient(mouse.x,mouse.y,0,mouse.x,mouse.y,22);cg.addColorStop(0,'rgba(228,170,202,0.35)');cg.addColorStop(1,'rgba(228,170,202,0)');ctx.globalAlpha=1;ctx.fillStyle=cg;ctx.beginPath();ctx.arc(mouse.x,mouse.y,22,0,TAU);ctx.fill();ctx.globalAlpha=0.7;ctx.fillStyle='rgba(245,202,228,0.9)';ctx.beginPath();ctx.arc(mouse.x,mouse.y,2.5,0,TAU);ctx.fill();}
+  ctx.globalAlpha=1;requestAnimationFrame(loop);
 }
-
-// ── INIT ──
-document.fonts.ready.then(()=>{
-  htgts=heartTargets(); ntgts=nameTargets();
-  ready=true; assign(htgts);
-  stateAt=performance.now();
-  loop();
-});
+document.fonts.ready.then(()=>{htgts=heartTargets();ntgts=nameTargets();ready=true;assign(htgts);stateAt=performance.now();loop();});
 </script>
 </body>
 </html>
